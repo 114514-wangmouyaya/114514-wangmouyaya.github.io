@@ -116,7 +116,17 @@
             border:1px solid #ddd;
             padding:12px;
         }
-    </style>
+        /* 备案号：灰字、无下划线 */
+        .icp-link {
+            color: #999;
+            font-size: 12px;
+            text-decoration: none;
+            transition: color 0.2s ease;
+        }
+        .icp-link:hover {
+            color: #666;
+            text-decoration: underline;
+        }    </style>
 </head>
 <body>
     <div class="time-box">
@@ -262,5 +272,8 @@ searchInput.addEventListener("input",function(){
     renderTable(filter);
 })
 </script>
+<footer style="text-align:center;padding:20px 0 10px;color:#999;font-size:12px;">
+    <a class="icp-link" href="https://icp.gov.moe/?keyword=20260878" target="_blank" rel="noopener">萌ICP备20260878号</a>
+</footer>
 </body>
 </html>
