@@ -1153,6 +1153,12 @@ audio.addEventListener('timeupdate', ()=>{
 });
 audio.addEventListener('loadedmetadata', ()=>{
     totalTimeEl.textContent = formatTime(audio.duration * 1000);
+    // 接口没给时长时，在真正加载后补上，列表里就不再是 --:--
+    const cur = songs[currentIndex];
+    if(cur && audio.duration && Math.abs((cur.duration || 0) - audio.duration * 1000) > 1500){
+        cur.duration = Math.round(audio.duration * 1000);
+        renderList();
+    }
 });
 audio.addEventListener('error', ()=>{
     failAndNext('音频加载失败');
