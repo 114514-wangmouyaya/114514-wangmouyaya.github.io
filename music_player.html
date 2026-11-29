@@ -334,6 +334,19 @@
             text-overflow: ellipsis;
             margin-top: 2px;
         }
+        .now-source {
+            display: inline-block;
+            font-size: 11px;
+            line-height: 1.5;
+            color: #c4b5fd;
+            background: rgba(167, 139, 250, 0.16);
+            border: 1px solid rgba(167, 139, 250, 0.28);
+            border-radius: 5px;
+            padding: 0 6px;
+            margin-top: 4px;
+            white-space: nowrap;
+        }
+        .now-source[hidden] { display: none; }
         .controls {
             flex: 1;
             display: flex;
@@ -478,6 +491,7 @@
             <div class="now-info">
                 <div class="now-title" id="nowTitle">未播放</div>
                 <div class="now-artist" id="nowArtist">--</div>
+                <div class="now-source" id="nowSource" hidden></div>
             </div>
         </div>
         <div class="controls">
@@ -523,6 +537,10 @@ const QS_SEARCH_API = 'https://search.kuwo.cn/r.s';
 const QS_PLAY_API = 'https://antiserver.kuwo.cn/anti.s';
 const QS_COVER_BASE = 'https://imge.kugou.com/stdmusic/300/';
 
+// 通用搜索 / 取址（vkeys 公共接口，支持 CORS，用来替代已失效的 netstart 镜像）
+const VKEYS_SEARCH = 'https://api.vkeys.cn/v2/music/netease';
+const NETEASE_OUTER = 'https://music.163.com/song/media/outer/url?id=';
+
 const HOT_KEYWORDS = ['周杰伦','林俊杰','陈奕迅','邓紫棋','薛之谦','许嵩','Taylor Swift','华晨宇','李荣浩','Beyond'];
 
 // ============ 状态 ============
@@ -549,6 +567,7 @@ const curTimeEl = document.getElementById('curTime');
 const totalTimeEl = document.getElementById('totalTime');
 const nowTitle = document.getElementById('nowTitle');
 const nowArtist = document.getElementById('nowArtist');
+const nowSource = document.getElementById('nowSource');
 const coverImg = document.getElementById('coverImg');
 const volumeBar = document.getElementById('volumeBar');
 const volumeFill = document.getElementById('volumeFill');
@@ -673,7 +692,32 @@ async function doSearch(){
     }
 }
 
+async function searchNeteaseVkeys(keyword){
+    try{
+        const res = await fetch(`${VKEYS_SEARCH}?word=${encodeURIComponent(keyword)}&num=30`);
+        if(!res.ok) return false;
+        const data = await res.json();
+        const list = Array.isArray(data && data.data) ? data.data : [];
+        if(!list.length) return false;
+        songs = list.map(s => ({
+            id: String(s.id || ''),
+            name: s.song || '未知',
+            artists: [{ name: s.singer || '未知歌手' }],
+            album: { name: s.album || '--' },
+            duration: 0,
+            picUrl: String(s.cover || '').replace(/^http:/, 'https:'),
+            fee: 0,
+            source: 'netease'
+        })).filter(s => s.id);
+        if(!songs.length) return false;
+        renderList();
+        return true;
+    }catch(e){ return false; }
+}
+
 async function searchNetease(keyword){
+    // 优先走 vkeys，失败再退回原来的 netstart 接口
+    if(await searchNeteaseVkeys(keyword)) return;
     const res = await fetch(`${WY_SEARCH_API}?keywords=${encodeURIComponent(keyword)}&limit=30`);
     const data = await res.json();
     let list = data.result?.songs || [];
@@ -844,6 +888,60 @@ function renderList(){
 }
 
 // ============ 播放 ============
+let skipFails = 0;
+const MAX_SKIP = 3;
+
+function failAndNext(msg){
+    skipFails++;
+    if(skipFails >= MAX_SKIP){
+        skipFails = 0;
+        showToast('连续 ' + MAX_SKIP + ' 首都没能播放，已停止自动跳过。换个音源或换个关键词试试。', 4500);
+        return;
+    }
+    showToast(msg + '，自动播放下一首');
+    setTimeout(()=> playNext(), 1500);
+}
+
+// 拿不到酷我/QQ 直链时，用「歌名 + 歌手」在网易云里找同一首歌
+const neteaseIdCache = new Map();
+const cleanTitle = s => String(s || '')
+    .replace(/[#＃][^\s#＃]+/g, ' ')      // 去掉 #话题
+    .replace(/[（(][^）)]*[）)]/g, ' ')   // 去掉 (cover: xx)、（伴奏）之类的后缀
+    .replace(/\s+/g, ' ')
+    .trim();
+const normTitle = s => cleanTitle(s)
+    .replace(/[\s\-_\[\]【】·、,.，。:：!！~～]/g, '')
+    .toLowerCase();
+
+async function searchNeteaseByWord(word){
+    try{
+        const res = await fetch(`${VKEYS_SEARCH}?word=${encodeURIComponent(word)}&num=5`);
+        const data = await res.json();
+        return Array.isArray(data && data.data) ? data.data : [];
+    }catch(e){ return []; }
+}
+
+async function resolveNeteaseId(song){
+    const rawKey = song.name + '|' + song.artists.map(a => a.name).join('/');
+    if(neteaseIdCache.has(rawKey)) return neteaseIdCache.get(rawKey);
+
+    const title = cleanTitle(song.name);
+    const artist = (song.artists[0] && song.artists[0].name) || '';
+    let list = await searchNeteaseByWord((title + ' ' + artist).trim());
+    if(!list.length && title) list = await searchNeteaseByWord(title);
+    if(!list.length){ neteaseIdCache.set(rawKey, ''); return ''; }
+
+    const target = normTitle(song.name);
+    const hit = list.find(x => normTitle(x.song) === target) || list[0];
+    const id = String(hit.id || '');
+    neteaseIdCache.set(rawKey, id);
+    return id;
+}
+
+function neteaseOuterUrl(id){
+    return NETEASE_OUTER + encodeURIComponent(id) + '.mp3';
+}
+
 async function playSong(idx){
     if(idx < 0 || idx >= songs.length) return;
     currentIndex = idx;
@@ -855,34 +953,51 @@ async function playSong(idx){
 
     try{
         let playUrl = '';
+        let playFrom = song.source === 'qishui' ? 'qishui' : song.source; // 显示的“音源”以搜索来源为准
+        let actualFrom = playFrom;                                        // 实际取到链接的音源
         if(song.source === 'qq'){
-            playUrl = await getQQPlayUrl(song);
+            const r = await getQQPlayUrl(song);
+            playUrl = r.url;
+            playFrom = 'qq';
+            actualFrom = r.from;
         } else if(song.source === 'qishui'){
-            playUrl = await getQishuiPlayUrl(song);
+            const r = await getQishuiPlayUrl(song);
+            playUrl = r.url;
+            playFrom = 'qishui';
+            actualFrom = r.from;
         } else {
             playUrl = WY_SONG_URL + song.id + '.mp3';
+            playFrom = 'netease';
+            actualFrom = 'netease';
         }
 
         if(!playUrl){
-            showToast('该歌曲无法播放（可能为VIP歌曲），自动播放下一首');
-            setTimeout(()=> playNext(), 1500);
+            failAndNext('这首没有可用的音源');
             return;
         }
 
         audio.src = playUrl;
         audio.play().then(()=>{
-            updateNowPlaying(song, artists);
+            skipFails = 0;
+            updateNowPlaying(song, artists, playFrom, actualFrom);
             renderList();
         }).catch(e=>{
-            showToast('播放失败，自动播放下一首');
-            setTimeout(()=> playNext(), 1500);
+            failAndNext('播放失败');
         });
     }catch(e){
-        showToast('获取播放链接失败：' + e.message);
+        failAndNext('获取播放链接失败');
     }
 }
 
-function getQQPlayUrl(song){
+async function getQQPlayUrl(song){
+    const direct = await qqVkeyUrl(song).catch(()=> '');
+    if(direct) return { url: direct, from: 'qq' };
+    // vkey 接口现在会返回 retcode 104009（invalidq），退回网易云同曲音源
+    const id = await resolveNeteaseId(song);
+    return { url: id ? neteaseOuterUrl(id) : '', from: 'netease' };
+}
+
+function qqVkeyUrl(song){
     return new Promise((resolve, reject)=>{
         const filename = 'M500' + song.media_mid + '.mp3';
         const reqData = {
@@ -922,35 +1037,35 @@ function getQQPlayUrl(song){
     });
 }
 
-function getQishuiPlayUrl(song){
-    return new Promise((resolve)=>{
-        const rid = song.kuwoRid || song.id;
-        const apiUrl = QS_PLAY_API + '?format=mp3&rid=' + rid + '&type=convert_url&response=url';
-        // 多代理并行获取播放链接（响应很小，速度快）
-        const proxyUrls = [
-            'https://api.allorigins.win/raw?url=' + encodeURIComponent(apiUrl),
-            'https://proxy.cors.sh/' + apiUrl,
-            'https://corsproxy.io/?url=' + encodeURIComponent(apiUrl)
-        ];
-        Promise.any(proxyUrls.map(u => {
-            const ctrl = new AbortController();
-            const timer = setTimeout(() => ctrl.abort(), 12000);
-            return fetch(u, { signal: ctrl.signal })
-                .then(r => r.text())
-                .then(t => {
-                    clearTimeout(timer);
-                    const url = t.trim();
-                    if(url && url.startsWith('http')) return url;
-                    throw new Error('invalid url');
-                })
-                .catch(e => { clearTimeout(timer); throw e; });
-        })).then(url => resolve(url)).catch(() => resolve(''));
-    });
+async function getQishuiPlayUrl(song){
+    // 说明：酷我 anti.s 只返回一段纯文本地址，浏览器跨域读不到，必须经过代理；
+    // 原来挂的 allorigins / cors.sh / corsproxy.io 三个公共代理均已失效，
+    // 所以这里改用网易云的同曲音源（直链 302，不需要跨域，audio 标签直接能播）。
+    const id = await resolveNeteaseId(song);
+    return { url: id ? neteaseOuterUrl(id) : '', from: 'netease' };
 }
 
-function updateNowPlaying(song, artists){
+const SOURCE_NAMES = { netease: '网易云音乐', qq: 'QQ音乐', qishui: '汽水音乐', kuwo: '酷我音乐' };
+
+function updateNowPlaying(song, artists, playFrom, actualFrom){
     nowTitle.textContent = song.name;
     nowArtist.textContent = artists;
+    const srcName = SOURCE_NAMES[playFrom] || '';
+    if(srcName){
+        nowSource.hidden = false;
+        nowSource.textContent = '音源：' + srcName;
+        // 显示的“音源”按搜索来源写；实际音频取自哪家放进悬停提示，鼠标停上去才看得到
+        const realName = SOURCE_NAMES[actualFrom] || '';
+        if(realName && actualFrom !== playFrom){
+            nowSource.title = '音频实际取自' + realName;
+        } else {
+            nowSource.removeAttribute('title');
+        }
+    } else {
+        nowSource.hidden = true;
+        nowSource.textContent = '';
+        nowSource.removeAttribute('title');
+    }
     if(song.picUrl){
         coverImg.src = song.picUrl;
         coverImg.style.display = '';
@@ -1040,8 +1155,7 @@ audio.addEventListener('loadedmetadata', ()=>{
     totalTimeEl.textContent = formatTime(audio.duration * 1000);
 });
 audio.addEventListener('error', ()=>{
-    showToast('该歌曲无法播放，自动播放下一首');
-    setTimeout(()=> playNext(), 1500);
+    failAndNext('音频加载失败');
 });
 
 progressBar.addEventListener('click', e => {
