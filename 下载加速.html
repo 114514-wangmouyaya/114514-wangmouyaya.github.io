@@ -206,12 +206,9 @@ code{font-family:ui-monospace,Consolas,monospace;background:rgba(255,255,255,.06
         <input id="urlInput" type="url" inputmode="url" spellcheck="false"
                placeholder="https://example.com/file.zip">
       </div>
-      <select id="threadSel" title="并发线程数">
+      <select id="threadSel" title="并发线程数（浏览器同域上限 6 条连接）">
         <option value="4">4 线程</option>
-        <option value="8" selected>8 线程</option>
-        <option value="12">12 线程</option>
-        <option value="16">16 线程</option>
-        <option value="32">32 线程</option>
+        <option value="6" selected>6 线程（推荐）</option>
       </select>
       <button class="btn-primary" id="startBtn">开始加速下载</button>
       <button class="btn-ghost hidden" id="cancelBtn">取消</button>
@@ -263,6 +260,8 @@ code{font-family:ui-monospace,Consolas,monospace;background:rgba(255,255,255,.06
       <p><b>限制 1（最关键）：</b>浏览器只允许读取同源或服务器明确开放了 <code>Access-Control-Allow-Origin</code> 的资源。普通下载站、网盘、需要登录/防盗链的链接会被浏览器直接拦住，这是网页无法绕过的安全边界。</p>
       <p><b>限制 2：</b>文件全程在内存里合并，超过 1GB 容易占满内存，建议大文件用专门的下载工具。</p>
       <p><b>限制 3：</b>服务器不支持 <code>Accept-Ranges</code> 时会自动降级为单线程，此时只有进度显示，没有加速效果。</p>
+      <p><b>限制 4：</b>浏览器对同一个域最多只开 6 条连接（HTTP/1.1），所以并发调到 6 以上不会有任何加速，多出来的请求只会排队。默认的 6 线程已经是上限。</p>
+      <p><b>关于速度数字：</b>显示的是平滑后的实时速度（约 1.5 秒收敛）。分片下完要重新建连、失败重试会把已计字节扣回，这些都会让速度出现短暂回落，属于正常现象；全程平均速度看结束时的「均速」。</p>
     </details>
     <p>只下载你有权下载的内容 · 页面纯前端运行，不经过任何中转服务器</p>
   </footer>
@@ -322,6 +321,7 @@ const S = {
   ticking: false,
   finished: false,
   lastBytes: 0,
+  lastTs: 0,
   speed: 0,
   startedAt: 0,
   blocks: [],
@@ -392,13 +392,24 @@ function updateProgress(){
 }
 
 function startTicker(){
-  S.lastBytes = 0;
+  const nowFn = () => (typeof performance !== 'undefined' && performance.now)
+    ? performance.now() : Date.now();
+  S.lastBytes = S.doneBytes;
+  S.lastTs = nowFn();
+  S.speed = 0;
   stopTicker();
   S.ticking = true;
   S.timer = setInterval(() => {
     if (!S.ticking) return;
-    S.speed = Math.max(0, (S.doneBytes - S.lastBytes) / 0.5);
+    const now = nowFn();
+    // 用真实经过的时间算瞬时速度：setInterval 会漂移，写死 0.5 会让速度虚高/虚低
+    const dt = (now - S.lastTs) / 1000;
+    if (!(dt > 0)) return;
+    const inst = Math.max(0, (S.doneBytes - S.lastBytes) / dt);
+    // 一阶指数平滑：权重 0.3，约 1.5 秒收敛，专门削平 500ms 采样的毛刺
+    S.speed = S.speed > 0 ? S.speed * 0.7 + inst * 0.3 : inst;
     S.lastBytes = S.doneBytes;
+    S.lastTs = now;
     updateProgress();
   }, 500);
 }
@@ -552,6 +563,8 @@ async function fetchPart(index){
     }catch(e){
       lastErr = e;
       if (e.name === 'AbortError') throw e;
+      // 重试会把这一片已计的字节扣回去，速度会短暂掉一下，这里留下原因
+      log(`第 ${index + 1} 片出错（${e.message || e.name}），准备第 ${attempt + 1} 次重试`, 'warn');
       await sleep(300 * (attempt + 1));
     }finally{
       S.controllers.delete(ctrl);
@@ -699,7 +712,7 @@ async function startDownload(){
       $('probeText').textContent = '文件大小未知，已降级为流式下载';
     }
 
-    const threads = parseInt($('threadSel').value, 10) || 8;
+    const threads = Math.min(parseInt($('threadSel').value, 10) || 6, 6);
     setBadge('下载中', 'busy');
     $('startBtn').textContent = '下载中…';
     startTicker();
