@@ -206,9 +206,13 @@ code{font-family:ui-monospace,Consolas,monospace;background:rgba(255,255,255,.06
         <input id="urlInput" type="url" inputmode="url" spellcheck="false"
                placeholder="https://example.com/file.zip">
       </div>
-      <select id="threadSel" title="并发线程数（浏览器同域上限 6 条连接）">
+      <select id="threadSel" title="并发线程数">
         <option value="4">4 线程</option>
         <option value="6" selected>6 线程（推荐）</option>
+        <option value="8">8 线程</option>
+        <option value="12">12 线程</option>
+        <option value="16">16 线程</option>
+        <option value="32">32 线程</option>
       </select>
       <button class="btn-primary" id="startBtn">开始加速下载</button>
       <button class="btn-ghost hidden" id="cancelBtn">取消</button>
@@ -257,10 +261,10 @@ code{font-family:ui-monospace,Consolas,monospace;background:rgba(255,255,255,.06
     <details>
       <summary>它是怎么"加速"的？有什么限制？</summary>
       <p><b>原理：</b>先用一个 <code>Range: bytes=0-1</code> 探测，读 <code>Content-Range</code> 拿到文件总大小；再按 4MB 左右切片，多路并发请求各自的字节区间，全部到齐后用 <code>Blob</code> 拼回完整文件并保存。</p>
-      <p><b>限制 1（最关键）：</b>浏览器只允许读取同源或服务器明确开放了 <code>Access-Control-Allow-Origin</code> 的资源。普通下载站、网盘、需要登录/防盗链的链接会被浏览器直接拦住，这是网页无法绕过的安全边界。</p>
+      <p><b>限制 1（最关键）：</b>浏览器只允许网页里的 JS 读取同源、或服务器明确开放了 <code>Access-Control-Allow-Origin</code> 的资源。<b>很多链接浏览器自己下得动，但网页读不到内容</b>——微软/苹果官网的安装包、网盘直链、带防盗链的站都属于这类。遇到这种情况，页面会自动改用浏览器原生下载：没有加速，但文件能拿到。</p>
       <p><b>限制 2：</b>文件全程在内存里合并，超过 1GB 容易占满内存，建议大文件用专门的下载工具。</p>
       <p><b>限制 3：</b>服务器不支持 <code>Accept-Ranges</code> 时会自动降级为单线程，此时只有进度显示，没有加速效果。</p>
-      <p><b>限制 4：</b>浏览器对同一个域最多只开 6 条连接（HTTP/1.1），所以并发调到 6 以上不会有任何加速，多出来的请求只会排队。默认的 6 线程已经是上限。</p>
+      <p><b>限制 4：</b>浏览器对同一个域最多只开 6 条连接（HTTP/1.1），所以服务器走 1.1 时并发调到 6 以上不会有任何加速，多出来的请求只会排队——页面会自动检测并压回 6 路。走 HTTP/2 / HTTP/3 的站点不受这条限制，可以调高线程数；但如果服务器是按连接限速的，加成也有限。</p>
       <p><b>关于速度数字：</b>显示的是平滑后的实时速度（约 1.5 秒收敛）。分片下完要重新建连、失败重试会把已计字节扣回，这些都会让速度出现短暂回落，属于正常现象；全程平均速度看结束时的「均速」。</p>
     </details>
     <p>只下载你有权下载的内容 · 页面纯前端运行，不经过任何中转服务器</p>
@@ -464,6 +468,35 @@ function friendlyError(err, url){
 }
 
 /* ================= 探测 ================= */
+// fetch 抛出 TypeError 时，JS 分不清是「服务器连不上」还是「连上了但不给读」。
+// 用 no-cors 再探一次 HEAD：能拿到 opaque 响应就说明网络层是通的，纯粹是没有 CORS 权限。
+async function serverReachable(url){
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 8000);
+  try{
+    await fetch(url, { method:'HEAD', mode:'no-cors', cache:'no-store', redirect:'follow', signal: ctrl.signal });
+    return true;
+  }catch(e){
+    return false;
+  }finally{
+    clearTimeout(timer);
+  }
+}
+
+// 交给浏览器原生下载：跨域时 download 属性会被忽略，但带 attachment 的响应照样会存盘
+function downloadWithBrowser(){
+  if (!S.url) return false;
+  const a = document.createElement('a');
+  a.href = S.url;
+  a.download = S.fileName || '';
+  a.target = '_blank';
+  a.rel = 'noopener';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  return true;
+}
+
 async function probe(url){
   const ctrl = new AbortController();
   S.controllers.add(ctrl);
@@ -504,6 +537,21 @@ async function probe(url){
 }
 
 /* ================= 分片下载 ================= */
+// 只有服务器带了 Timing-Allow-Origin，performance 里才读得到 nextHopProtocol；
+// 读不到就返回空串，交给调用方按“未知”处理。
+function detectProtocol(url){
+  try{
+    const base = String(url).split('#')[0];
+    const list = performance.getEntriesByType('resource')
+      .filter(e => e.name === base || e.name.indexOf(base) === 0);
+    for (let i = list.length - 1; i >= 0; i--){
+      const p = list[i].nextHopProtocol;
+      if (p) return p;
+    }
+  }catch(e){}
+  return '';
+}
+
 let rafPending = false;
 function scheduleUpdate(){
   if (rafPending) return;
@@ -576,8 +624,9 @@ async function fetchPart(index){
 
 async function runMultiThread(threads){
   const total = S.total;
-  const minChunk = 4 * 1024 * 1024;
-  const chunk = Math.max(minChunk, Math.ceil(total / (threads * 4)));
+  const minChunk = 2 * 1024 * 1024;
+  const maxChunk = 16 * 1024 * 1024;
+  const chunk = Math.min(maxChunk, Math.max(minChunk, Math.ceil(total / (threads * 4))));
   const count = Math.ceil(total / chunk);
   S.parts = [];
   for (let i = 0; i < count; i++){
@@ -712,7 +761,19 @@ async function startDownload(){
       $('probeText').textContent = '文件大小未知，已降级为流式下载';
     }
 
-    const threads = Math.min(parseInt($('threadSel').value, 10) || 6, 6);
+    const requested = parseInt($('threadSel').value, 10) || 6;
+    // 浏览器对同一个域名走 HTTP/1.1 时最多 6 条连接，超出的请求只会排队。
+    // 只有确证是 1.1 才压回 6；HTTP/2、HTTP/3 或读不到协议时，按所选线程数执行。
+    const proto = detectProtocol(url);
+    const isHttp1 = /^http\/1/i.test(proto);
+    const threads = Math.max(1, isHttp1 ? Math.min(requested, 6) : requested);
+    if (isHttp1 && requested > 6){
+      log(`服务器用 ${proto}，浏览器同域最多 6 条连接，已按 6 路执行（选更高不会更快）`, 'warn');
+    } else if (proto){
+      log(`连接协议 ${proto}，按 ${threads} 路并发`, 'hi');
+    } else {
+      log(`读不到协议（服务器未开 Timing-Allow-Origin），按所选 ${threads} 路并发`, '');
+    }
     setBadge('下载中', 'busy');
     $('startBtn').textContent = '下载中…';
     startTicker();
@@ -745,13 +806,40 @@ async function startDownload(){
     addHistory({ name: S.fileName, size: S.total, time: Date.now(), ok: true, url: S.url, threads });
   }catch(err){
     const f = friendlyError(err, S.url);
+    if (f.cors){
+      // 关键：CORS 失败不等于链接不能下。再探一次网络层，把两种情况分开说。
+      const reachable = await serverReachable(S.url);
+      f.reachable = reachable;
+      if (reachable){
+        f.msg = `链接是通的，但服务器没给网页读取权限（没返回 Access-Control-Allow-Origin）。\n` +
+                `网页里的 JS 读不到文件内容，这是浏览器强制的边界；已自动改用浏览器原生下载。`;
+        f.kind = 'warn';
+      } else {
+        f.msg = `连不上这个地址（DNS 解析失败 / 网络不通 / 被防火墙或插件拦）。\n` +
+                `请确认链接完整、能在浏览器地址栏里直接打开。`;
+      }
+    }
     log(f.msg, f.kind);
-    setBadge('失败', 'bad');
+    setBadge(f.reachable ? '已转浏览器' : '失败', f.reachable ? '' : 'bad');
     S.speed = 0;
     stopTicker();
-    if (f.cors) $('directBtn').classList.remove('hidden');
+    if (f.reachable){
+      $('directBtn').classList.remove('hidden');
+      $('directBtn').textContent = '用浏览器下载这个文件';
+    } else {
+      $('directBtn').classList.add('hidden');
+    }
     addHistory({ name: S.fileName || '未命名任务', size: S.total, time: Date.now(), ok: false, url: S.url });
-    $('probeText').textContent = '任务失败，原因见下方日志';
+    if (f.reachable){
+      $('probeText').textContent = '已交给浏览器下载（没反应就点上面的按钮）';
+      setTimeout(() => {
+        if (downloadWithBrowser()){
+          log('已自动交给浏览器下载（这种方式没有分片加速，走系统自带进度）', 'warn');
+        }
+      }, 250);
+    } else {
+      $('probeText').textContent = '任务失败，原因见下方日志';
+    }
   }finally{
     S.running = false;
     $('startBtn').disabled = false;
@@ -841,15 +929,7 @@ $('clearHistory').onclick = () => {
   if (confirm('清除所有下载记录？')){ saveHistory([]); renderHistory(); }
 };
 $('directBtn').onclick = () => {
-  if (!S.url) return;
-  const a = document.createElement('a');
-  a.href = S.url;
-  a.download = S.fileName || '';
-  a.target = '_blank';
-  a.rel = 'noopener';
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
+  if (!downloadWithBrowser()) return;
   log('已交给浏览器直接下载（这种方式没有加速，只有系统自带进度）', 'warn');
 };
 
