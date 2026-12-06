@@ -1,0 +1,849 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HyperDL · 多线程下载加速器</title>
+<style>
+/* ===== 基础 ===== */
+:root{
+  --bg:#000000;
+  --panel:rgba(255,255,255,.045);
+  --panel-2:rgba(255,255,255,.07);
+  --line:rgba(255,255,255,.09);
+  --txt:#E9EEF8;
+  --sub:#8B98AF;
+  --cyan:#22D3EE;
+  --violet:#A78BFA;
+  --ok:#34D399;
+  --err:#FB7185;
+  --warn:#FBBF24;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{min-height:100%}
+body{
+  background:var(--bg);
+  color:var(--txt);
+  font-family:system-ui,-apple-system,"PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif;
+  padding:32px 18px 60px;
+  -webkit-font-smoothing:antialiased;
+  overflow-x:hidden;
+}
+main{position:relative;z-index:1;max-width:980px;margin:0 auto}
+
+/* ===== 顶部 ===== */
+header{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:22px}
+.brand{display:flex;align-items:center;gap:14px}
+.logo{
+  width:52px;height:52px;border-radius:16px;display:grid;place-items:center;font-size:24px;
+  background:linear-gradient(135deg,var(--cyan),var(--violet));
+  box-shadow:0 10px 30px rgba(34,211,238,.28),inset 0 0 0 1px rgba(255,255,255,.25);
+}
+h1{font-size:23px;letter-spacing:.5px;font-weight:800}
+h1 span{background:linear-gradient(90deg,var(--cyan),var(--violet));-webkit-background-clip:text;background-clip:text;color:transparent}
+.brand p{font-size:12.5px;color:var(--sub);margin-top:3px;letter-spacing:.4px}
+.badge{
+  display:inline-flex;align-items:center;gap:7px;padding:7px 13px;border-radius:999px;
+  font-size:12px;color:var(--sub);border:1px solid var(--line);background:var(--panel);
+  white-space:nowrap;
+}
+.badge .dot{width:7px;height:7px;border-radius:50%;background:var(--ok);box-shadow:0 0 10px var(--ok)}
+.badge.busy .dot{background:var(--cyan);box-shadow:0 0 10px var(--cyan);animation:pulse 1.2s infinite}
+.badge.bad .dot{background:var(--err);box-shadow:0 0 10px var(--err)}
+@keyframes pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.35;transform:scale(.75)}}
+
+/* ===== 卡片 ===== */
+.card{
+  background:var(--panel);border:1px solid var(--line);border-radius:20px;
+  padding:22px;margin-bottom:16px;
+  backdrop-filter:blur(14px);
+  box-shadow:0 18px 50px rgba(0,0,0,.35);
+}
+.card h3{font-size:13px;letter-spacing:1px;color:var(--sub);font-weight:600;text-transform:uppercase}
+
+/* ===== 输入区 ===== */
+label.field{display:block;font-size:12px;letter-spacing:1.2px;color:var(--sub);margin-bottom:10px}
+.url-row{display:flex;gap:10px;align-items:stretch;flex-wrap:wrap}
+.input-wrap{position:relative;flex:1 1 340px;min-width:0}
+.input-wrap::before{
+  content:"🔗";position:absolute;left:15px;top:50%;transform:translateY(-50%);
+  font-size:14px;opacity:.75;pointer-events:none;
+}
+#urlInput{
+  width:100%;height:52px;padding:0 16px 0 42px;border-radius:14px;
+  background:rgba(6,10,20,.7);border:1px solid var(--line);color:var(--txt);
+  font-size:14px;outline:none;transition:.2s;
+}
+#urlInput:focus{border-color:rgba(34,211,238,.65);box-shadow:0 0 0 4px rgba(34,211,238,.12)}
+#urlInput::placeholder{color:#5C6A82}
+select,button{font-family:inherit}
+#threadSel{
+  height:52px;padding:0 12px;border-radius:14px;border:1px solid var(--line);
+  background:rgba(6,10,20,.7);color:var(--txt);font-size:13px;outline:none;cursor:pointer;
+}
+#threadSel option{background:#0B1222}
+.btn-primary{
+  height:52px;padding:0 24px;border:none;border-radius:14px;cursor:pointer;
+  font-size:14px;font-weight:700;letter-spacing:.5px;color:#04121A;
+  background:linear-gradient(135deg,#3EE7F7,#8FD7FF 45%,#B49BFF);
+  box-shadow:0 10px 26px rgba(34,211,238,.3);
+  transition:transform .15s,box-shadow .2s,filter .2s;white-space:nowrap;
+}
+.btn-primary:hover{transform:translateY(-1px);box-shadow:0 14px 32px rgba(34,211,238,.4)}
+.btn-primary:active{transform:translateY(1px) scale(.99)}
+.btn-primary:disabled{filter:grayscale(.55) brightness(.7);cursor:not-allowed;box-shadow:none;transform:none}
+.btn-ghost{
+  height:52px;padding:0 20px;border-radius:14px;cursor:pointer;
+  border:1px solid rgba(251,113,133,.45);background:rgba(251,113,133,.08);
+  color:#FFC2CA;font-size:13px;font-weight:600;
+}
+.btn-ghost:hover{background:rgba(251,113,133,.16)}
+.hidden{display:none!important}
+.link{
+  background:none;border:none;color:var(--cyan);font-size:12.5px;cursor:pointer;
+  padding:2px;text-decoration:underline;text-underline-offset:3px;
+}
+.hint-row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:12px;font-size:12.5px;color:var(--sub);line-height:1.7}
+.hint-row .sep{opacity:.4}
+#probeText{flex:1 1 auto}
+
+/* ===== 进度区 ===== */
+.row{display:flex;align-items:center;gap:10px}
+.between{justify-content:space-between}
+.file{display:flex;align-items:center;gap:9px;min-width:0}
+.file .dot{width:8px;height:8px;border-radius:50%;background:var(--cyan);box-shadow:0 0 10px var(--cyan);flex:none}
+#fileName{font-size:14.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.percent{font-size:26px;font-weight:800;font-variant-numeric:tabular-nums;
+  background:linear-gradient(90deg,var(--cyan),var(--violet));-webkit-background-clip:text;background-clip:text;color:transparent}
+.bar{height:10px;border-radius:99px;background:#000;border:1px solid rgba(255,255,255,.14);box-sizing:border-box;overflow:hidden;margin:16px 0 18px;position:relative}
+.fill{
+  height:100%;width:0%;border-radius:99px;
+  background:linear-gradient(90deg,var(--cyan),#7C9BFF 55%,var(--violet));
+  box-shadow:0 0 22px rgba(34,211,238,.55);
+  transition:width .25s ease;
+}
+@keyframes shine{to{transform:translateX(100%)}}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:18px}
+.stats>div{background:rgba(255,255,255,.04);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.stats label{display:block;font-size:11px;color:var(--sub);letter-spacing:.6px;margin-bottom:5px}
+.stats b{font-size:15px;font-weight:700;font-variant-numeric:tabular-nums}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(12px,1fr));gap:5px}
+.block{
+  height:12px;border-radius:4px;background:rgba(255,255,255,.07);
+  position:relative;overflow:hidden;transition:background .2s;
+}
+.block::after{
+  content:"";position:absolute;inset:0;width:var(--p,0%);
+  background:linear-gradient(90deg,rgba(34,211,238,.75),rgba(167,139,250,.85));
+  transition:width .25s linear;
+}
+.block.done{background:rgba(52,211,153,.22);box-shadow:inset 0 0 0 1px rgba(52,211,153,.35)}
+.block.done::after{width:100%;background:linear-gradient(90deg,rgba(52,211,153,.65),rgba(34,211,238,.55))}
+
+/* ===== 日志 ===== */
+.log-card .row{margin-bottom:10px}
+#log{
+  max-height:190px;overflow:auto;white-space:pre-wrap;word-break:break-all;
+  font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Courier New",monospace;
+  font-size:12.4px;line-height:1.85;color:#93A2B8;
+  background:rgba(3,6,14,.6);border:1px solid var(--line);border-radius:12px;padding:12px 14px;
+}
+#log .t{color:#4E5C74}
+#log .ok{color:var(--ok)}
+#log .warn{color:var(--warn)}
+#log .err{color:var(--err)}
+#log .hi{color:#BFE9FF}
+
+/* ===== 历史 ===== */
+.history-row{
+  display:flex;align-items:center;gap:12px;padding:11px 12px;border-radius:12px;
+  border:1px solid transparent;transition:.15s;cursor:default;
+}
+.history-row:hover{background:rgba(255,255,255,.04);border-color:var(--line)}
+.history-row .name{flex:1;min-width:0;font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.history-row .meta{font-size:11.5px;color:var(--sub);white-space:nowrap}
+.history-row .again{font-size:12px;color:var(--cyan);background:none;border:none;cursor:pointer}
+.empty{font-size:13px;color:var(--sub);padding:6px 2px}
+
+footer{margin-top:26px;text-align:center;font-size:12px;color:#5D6B84;line-height:2}
+footer a{color:var(--sub)}
+details{margin-top:10px;font-size:12.5px;color:var(--sub);line-height:1.9}
+details summary{cursor:pointer;color:#A9B7CD;outline:none;margin-bottom:6px}
+details p{margin:6px 0}
+code{font-family:ui-monospace,Consolas,monospace;background:rgba(255,255,255,.06);padding:1px 6px;border-radius:5px;font-size:12px}
+
+@media (max-width:640px){
+  body{padding:20px 12px 44px}
+  .card{padding:18px 16px;border-radius:16px}
+  h1{font-size:20px}
+  .logo{width:44px;height:44px;font-size:20px;border-radius:13px}
+  .btn-primary{flex:1 1 100%;order:3}
+  #threadSel{flex:1 1 auto}
+  .stats{grid-template-columns:repeat(2,1fr)}
+  .percent{font-size:22px}
+  header{align-items:flex-start}
+}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="brand">
+      <div class="logo">⚡</div>
+      <div>
+        <h1>Hyper<span>DL</span></h1>
+        <p>多线程分片下载 · 浏览器内合并</p>
+      </div>
+    </div>
+    <div class="badge" id="netBadge"><span class="dot"></span><span id="netText">就绪</span></div>
+  </header>
+
+  <!-- ===== 输入区 ===== -->
+  <section class="card">
+    <label class="field" for="urlInput">下载链接</label>
+    <div class="url-row">
+      <div class="input-wrap">
+        <input id="urlInput" type="url" inputmode="url" spellcheck="false"
+               placeholder="https://example.com/file.zip">
+      </div>
+      <select id="threadSel" title="并发线程数">
+        <option value="4">4 线程</option>
+        <option value="8" selected>8 线程</option>
+        <option value="12">12 线程</option>
+        <option value="16">16 线程</option>
+        <option value="32">32 线程</option>
+      </select>
+      <button class="btn-primary" id="startBtn">开始加速下载</button>
+      <button class="btn-ghost hidden" id="cancelBtn">取消</button>
+    </div>
+    <div class="hint-row">
+      <span id="probeText">粘贴直链后点按钮开始。支持 Range 的服务器会被切成多片并发拉取，最后在本地拼成完整文件。</span>
+      <button class="link hidden" id="directBtn">改用浏览器直接下载</button>
+    </div>
+  </section>
+
+  <!-- ===== 进度 ===== -->
+  <section class="card">
+    <div class="row between">
+      <div class="file"><span class="dot"></span><span id="fileName">等待任务</span></div>
+      <div class="percent" id="percent">0%</div>
+    </div>
+    <div class="bar"><div class="fill" id="barFill"></div></div>
+    <div class="stats">
+      <div><label>瞬时速度</label><b id="speedVal">—</b></div>
+      <div><label>已下载</label><b id="sizeVal">—</b></div>
+      <div><label>剩余时间</label><b id="etaVal">—</b></div>
+      <div><label>分片完成</label><b id="partVal">—</b></div>
+    </div>
+    <div class="grid" id="grid"></div>
+  </section>
+
+  <!-- ===== 日志 ===== -->
+  <section class="card">
+    <div class="row between" style="margin-bottom:10px">
+      <h3>运行日志</h3>
+      <button class="link" id="clearLog">清空</button>
+    </div>
+    <pre id="log"></pre>
+  </section>
+
+  <!-- ===== 历史 ===== -->
+  <section class="card">
+    <div class="row between" style="margin-bottom:8px">
+      <h3>下载记录</h3>
+      <button class="link" id="clearHistory">清除记录</button>
+    </div>
+    <div id="history"></div>
+  </section>
+
+  <footer>
+    <details>
+      <summary>它是怎么"加速"的？有什么限制？</summary>
+      <p><b>原理：</b>先用一个 <code>Range: bytes=0-1</code> 探测，读 <code>Content-Range</code> 拿到文件总大小；再按 4MB 左右切片，多路并发请求各自的字节区间，全部到齐后用 <code>Blob</code> 拼回完整文件并保存。</p>
+      <p><b>限制 1（最关键）：</b>浏览器只允许读取同源或服务器明确开放了 <code>Access-Control-Allow-Origin</code> 的资源。普通下载站、网盘、需要登录/防盗链的链接会被浏览器直接拦住，这是网页无法绕过的安全边界。</p>
+      <p><b>限制 2：</b>文件全程在内存里合并，超过 1GB 容易占满内存，建议大文件用专门的下载工具。</p>
+      <p><b>限制 3：</b>服务器不支持 <code>Accept-Ranges</code> 时会自动降级为单线程，此时只有进度显示，没有加速效果。</p>
+    </details>
+    <p>只下载你有权下载的内容 · 页面纯前端运行，不经过任何中转服务器</p>
+  </footer>
+</main>
+<script>
+/* ================= 工具 ================= */
+const $ = id => document.getElementById(id);
+const logBox = $('log');
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+function fmtBytes(n){
+  if (!n && n !== 0) return '—';
+  if (n < 1024) return n + ' B';
+  const k = 1024, units = ['B','KB','MB','GB','TB'];
+  let i = Math.floor(Math.log(n)/Math.log(k));
+  i = Math.min(i, units.length-1);
+  const v = n / Math.pow(k, i);
+  return (v >= 100 ? v.toFixed(0) : v.toFixed(v >= 10 ? 1 : 2)) + ' ' + units[i];
+}
+function fmtTime(sec){
+  if (!isFinite(sec) || sec <= 0) return '—';
+  if (sec < 60) return Math.ceil(sec) + ' 秒';
+  const m = Math.floor(sec/60), s = Math.round(sec%60);
+  if (m < 60) return `${m} 分 ${s} 秒`;
+  const h = Math.floor(m/60);
+  return `${h} 时 ${m%60} 分`;
+}
+function nowStr(){
+  const d = new Date();
+  const p = n => String(n).padStart(2,'0');
+  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+function log(text, cls=''){
+  const span = document.createElement('span');
+  if (cls) span.className = cls;
+  span.textContent = `[${nowStr()}] ${text}\n`;
+  logBox.appendChild(span);
+  logBox.scrollTop = logBox.scrollHeight;
+  while (logBox.childNodes.length > 400) logBox.removeChild(logBox.firstChild);
+}
+function setBadge(text, mode){
+  $('netText').textContent = text;
+  const b = $('netBadge');
+  b.className = 'badge' + (mode ? ' ' + mode : '');
+}
+
+/* ================= 状态 ================= */
+const S = {
+  running: false,
+  aborted: false,
+  url: '',
+  total: 0,
+  parts: [],
+  doneBytes: 0,
+  controllers: new Set(),
+  timer: null,
+  ticking: false,
+  finished: false,
+  lastBytes: 0,
+  speed: 0,
+  startedAt: 0,
+  blocks: [],
+  mode: 'multi'
+};
+
+/* ================= 视图 ================= */
+function resetView(){
+  $('barFill').style.width = '0%';
+  $('percent').textContent = '0%';
+  $('speedVal').textContent = '—';
+  $('sizeVal').textContent = '—';
+  $('etaVal').textContent = '—';
+  $('partVal').textContent = '—';
+  $('grid').innerHTML = '';
+  $('fileName').textContent = '等待任务';
+}
+
+function buildGrid(parts){
+  const grid = $('grid');
+  grid.innerHTML = '';
+  S.blocks = [];
+  const n = Math.min(parts.length, 200);
+  const per = parts.length / n;
+  for (let b = 0; b < n; b++){
+    const el = document.createElement('div');
+    el.className = 'block';
+    grid.appendChild(el);
+    S.blocks.push({ el, from: Math.floor(b*per), to: Math.max(Math.floor((b+1)*per), Math.floor(b*per)+1) });
+  }
+  paintGrid();
+}
+
+function paintGrid(){
+  if (!S.parts.length || !S.blocks.length) return;
+  for (const blk of S.blocks){
+    let done = 0, bytes = 0;
+    for (let i = blk.from; i < blk.to && i < S.parts.length; i++){
+      const p = S.parts[i];
+      if (p.state === 'done') done++;
+      bytes += p.received || 0;
+    }
+    const count = Math.max(1, blk.to - blk.from);
+    if (done >= count){
+      blk.el.classList.add('done');
+      blk.el.style.setProperty('--p','100%');
+    } else {
+      blk.el.classList.remove('done');
+      const ratio = Math.min(1, bytes / (count * (S.parts[blk.from]?.size || 1)));
+      blk.el.style.setProperty('--p', (ratio*100).toFixed(1) + '%');
+    }
+  }
+}
+
+function updateProgress(){
+  const total = S.total;
+  const done = S.doneBytes;
+  const pct = total ? Math.min(100, done / total * 100) : 0;
+  $('percent').textContent = total ? pct.toFixed(pct >= 10 ? 0 : 1) + '%' : '—';
+  $('barFill').style.width = pct.toFixed(2) + '%';
+  $('sizeVal').textContent = total ? `${fmtBytes(done)} / ${fmtBytes(total)}` : fmtBytes(done);
+  if (!S.finished) $('speedVal').textContent = S.speed ? fmtBytes(S.speed) + '/s' : '—';
+  const eta = S.speed > 0 && total ? (total - done) / S.speed : NaN;
+  $('etaVal').textContent = fmtTime(eta);
+  const doneParts = S.parts.filter(p => p.state === 'done').length;
+  $('partVal').textContent = S.parts.length ? `${doneParts} / ${S.parts.length}` : '—';
+  paintGrid();
+}
+
+function startTicker(){
+  S.lastBytes = 0;
+  stopTicker();
+  S.ticking = true;
+  S.timer = setInterval(() => {
+    if (!S.ticking) return;
+    S.speed = Math.max(0, (S.doneBytes - S.lastBytes) / 0.5);
+    S.lastBytes = S.doneBytes;
+    updateProgress();
+  }, 500);
+}
+function stopTicker(){
+  S.ticking = false;
+  if (S.timer){ clearInterval(S.timer); S.timer = null; }
+}
+
+/* ================= 文件名 ================= */
+const MIME_EXT = {
+  'application/zip':'zip','application/x-zip-compressed':'zip','application/pdf':'pdf',
+  'application/x-msdownload':'exe','application/vnd.android.package-archive':'apk',
+  'video/mp4':'mp4','audio/mpeg':'mp3','image/png':'png','image/jpeg':'jpg',
+  'text/plain':'txt','application/json':'json','application/x-7z-compressed':'7z',
+  'application/x-rar-compressed':'rar','application/gzip':'gz'
+};
+function guessName(url, mime, disposition){
+  let name = '';
+  if (disposition){
+    const star = /filename\*\s*=\s*(?:UTF-8'')?([^;]+)/i.exec(disposition);
+    const plain = /filename\s*=\s*"?([^";]+)"?/i.exec(disposition);
+    if (star) { try { name = decodeURIComponent(star[1].trim()); } catch(e){} }
+    else if (plain) name = plain[1].trim();
+  }
+  if (!name){
+    try{
+      const u = new URL(url);
+      name = decodeURIComponent(u.pathname.split('/').filter(Boolean).pop() || '');
+    }catch(e){}
+  }
+  if (!name) name = 'download';
+  name = name.replace(/[\\/:*?"<>|]+/g,'_').slice(0, 120);
+  if (!/\.[a-z0-9]{2,6}$/i.test(name) && mime && MIME_EXT[mime.split(';')[0].trim()]){
+    name += '.' + MIME_EXT[mime.split(';')[0].trim()];
+  }
+  return name;
+}
+
+/* ================= CORS 错误识别 ================= */
+function friendlyError(err, url){
+  const msg = String(err && err.message || err);
+  if (err && err.name === 'AbortError') return { msg:'任务已取消', kind:'warn' };
+  if (/Failed to fetch|NetworkError|Load failed|CORS/i.test(msg)){
+    return {
+      msg:`读取失败：浏览器拦截了这次请求（跨域 / CORS / 网络不可达）。\n     服务器没有返回 Access-Control-Allow-Origin，网页无法绕过；请换直链，或改用本机下载工具。`,
+      kind:'err', cors:true
+    };
+  }
+  if (/HTTP 40[0-9]/.test(msg)) return { msg:`服务器返回 ${msg}，链接可能失效或需要登录授权。`, kind:'err' };
+  if (/HTTP 5[0-9][0-9]/.test(msg)) return { msg:`服务器返回 ${msg}，对方服务暂时不可用。`, kind:'err' };
+  return { msg:'下载失败：' + msg, kind:'err' };
+}
+
+/* ================= 探测 ================= */
+async function probe(url){
+  const ctrl = new AbortController();
+  S.controllers.add(ctrl);
+  const res = await fetch(url, {
+    method:'GET',
+    headers:{ 'Range':'bytes=0-1' },
+    signal: ctrl.signal,
+    cache:'no-store',
+    redirect:'follow'
+  });
+  const status = res.status;
+  const cr = res.headers.get('Content-Range');
+  const cl = res.headers.get('Content-Length');
+  const mime = res.headers.get('Content-Type') || '';
+  const disp = res.headers.get('Content-Disposition') || '';
+
+  if (status === 206 && cr){
+    // 读掉这 2 个字节，释放连接
+    try { await res.arrayBuffer(); } catch(e){}
+    S.controllers.delete(ctrl);
+    const m = /\/(\d+)\s*$/.exec(cr);
+    return { ok:true, range:true, status, total: m ? parseInt(m[1], 10) : 0, mime, disp };
+  }
+  if (status === 416){
+    try { await res.arrayBuffer(); } catch(e){}
+    S.controllers.delete(ctrl);
+    const m = /\/(\d+)\s*$/.exec(cr || '');
+    return { ok:true, range:true, status, total: m ? parseInt(m[1], 10) : 0, mime, disp };
+  }
+  if (res.ok){
+    // 200：服务器不支持 Range，保留响应体，单线程模式直接复用，避免下载两遍
+    return { ok:true, range:false, status, total: parseInt(cl || '0', 10), mime, disp,
+             response: res, signalCtrl: ctrl };
+  }
+  try { await res.arrayBuffer(); } catch(e){}
+  S.controllers.delete(ctrl);
+  throw new Error('HTTP ' + status);
+}
+
+/* ================= 分片下载 ================= */
+let rafPending = false;
+function scheduleUpdate(){
+  if (rafPending) return;
+  rafPending = true;
+  const run = () => { rafPending = false; updateProgress(); };
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(run);
+  else setTimeout(run, 60);
+}
+
+async function fetchPart(index){
+  const p = S.parts[index];
+  const url = S.url;
+  let lastErr = null;
+  for (let attempt = 0; attempt < 3; attempt++){
+    if (S.aborted) throw Object.assign(new Error('已取消'), {name:'AbortError'});
+    // 重试前把这部分已计入的字节退回去
+    if (p.received){
+      S.doneBytes = Math.max(0, S.doneBytes - p.received);
+      p.received = 0;
+      p.chunks = [];
+    }
+    const ctrl = new AbortController();
+    S.controllers.add(ctrl);
+    try{
+      const res = await fetch(url, {
+        headers:{ 'Range': `bytes=${p.start}-${p.end}` },
+        signal: ctrl.signal,
+        cache:'no-store'
+      });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      p.state = 'active';
+      p.chunks = p.chunks || [];
+      if (res.body && res.body.getReader){
+        const reader = res.body.getReader();
+        while (true){
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value && value.length){
+            p.chunks.push(value);
+            p.received += value.length;
+            S.doneBytes += value.length;
+            scheduleUpdate();
+          }
+        }
+      } else {
+        const buf = await res.arrayBuffer();
+        p.chunks.push(new Uint8Array(buf));
+        p.received = buf.byteLength;
+        S.doneBytes += buf.byteLength;
+      }
+      if (p.received === 0 && p.size > 0) throw new Error('返回空数据');
+      p.blob = new Blob(p.chunks);
+      p.state = 'done';
+      p.chunks = null;
+      updateProgress();
+      return;
+    }catch(e){
+      lastErr = e;
+      if (e.name === 'AbortError') throw e;
+      await sleep(300 * (attempt + 1));
+    }finally{
+      S.controllers.delete(ctrl);
+    }
+  }
+  p.state = 'failed';
+  throw lastErr || new Error('分片失败');
+}
+
+async function runMultiThread(threads){
+  const total = S.total;
+  const minChunk = 4 * 1024 * 1024;
+  const chunk = Math.max(minChunk, Math.ceil(total / (threads * 4)));
+  const count = Math.ceil(total / chunk);
+  S.parts = [];
+  for (let i = 0; i < count; i++){
+    const start = i * chunk;
+    const end = Math.min(total - 1, start + chunk - 1);
+    S.parts.push({ start, end, size: end - start + 1, received: 0, state: 'wait', blob: null });
+  }
+  buildGrid(S.parts);
+  log(`切成 ${count} 片，每片约 ${fmtBytes(chunk)}，并发 ${threads} 路`, 'hi');
+
+  let cursor = 0;
+  const workers = Math.min(threads, S.parts.length);
+  const totalParts = S.parts.length;
+  let doneParts = 0;
+
+  async function worker(){
+    while (true){
+      if (S.aborted) return;
+      const i = cursor++;
+      if (i >= totalParts) return;
+      try{
+        await fetchPart(i);
+        doneParts++;
+        if (doneParts % Math.max(1, Math.floor(totalParts/10)) === 0 || doneParts === totalParts){
+          log(`已完成 ${doneParts}/${totalParts} 片（${(doneParts/totalParts*100).toFixed(0)}%）`);
+        }
+      }catch(e){
+        if (e.name === 'AbortError') return;
+        throw e;
+      }
+    }
+  }
+
+  await Promise.all(Array.from({length: workers}, worker));
+  if (S.aborted) throw Object.assign(new Error('已取消'), {name:'AbortError'});
+}
+
+/* ================= 单线程下载 ================= */
+async function runSingleThread(pre){
+  let res = pre && pre.response;
+  let ctrl = pre && pre.signalCtrl;
+  if (!res){
+    ctrl = new AbortController();
+    S.controllers.add(ctrl);
+    res = await fetch(S.url, { signal: ctrl.signal, cache:'no-store' });
+  }
+  try{
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const total = parseInt(res.headers.get('Content-Length') || '0', 10) || S.total;
+    if (total) S.total = total;
+    let blob;
+    if (res.body && res.body.getReader){
+      const reader = res.body.getReader();
+      const chunks = [];
+      while (true){
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value && value.length){
+          chunks.push(value);
+          S.doneBytes += value.length;
+          scheduleUpdate();
+        }
+      }
+      blob = new Blob(chunks, { type: S.mime || 'application/octet-stream' });
+    } else {
+      const buf = await res.arrayBuffer();
+      S.doneBytes += buf.byteLength;
+      blob = new Blob([buf], { type: S.mime || 'application/octet-stream' });
+    }
+    S.parts = [{ start:0, end:S.doneBytes-1, size:S.doneBytes, received:S.doneBytes,
+                 state:'done', blob }];
+  } finally {
+    if (ctrl) S.controllers.delete(ctrl);
+  }
+}
+
+/* ================= 主流程 ================= */
+async function startDownload(){
+  if (S.running) return;
+  const raw = $('urlInput').value.trim();
+  if (!raw){
+    log('请先粘贴一个下载链接', 'warn');
+    $('urlInput').focus();
+    return;
+  }
+  let url;
+  try{ url = new URL(raw).href; }
+  catch(e){ log('链接格式不对，需要 http:// 或 https:// 开头', 'err'); return; }
+
+  S.running = true;
+  S.aborted = false;
+  S.url = url;
+  S.doneBytes = 0;
+  S.total = 0;
+  S.parts = [];
+  S.speed = 0;
+  S.fileName = '';
+  S.mime = '';
+  S.startedAt = Date.now();
+  S.finished = false;
+  resetView();
+  $('log').innerHTML = '';
+  $('startBtn').disabled = true;
+  $('startBtn').textContent = '正在连接…';
+  $('cancelBtn').classList.remove('hidden');
+  $('directBtn').classList.add('hidden');
+  setBadge('连接中', 'busy');
+  $('probeText').textContent = '正在探测文件大小与分片支持…';
+
+  try{
+    log('开始任务：' + url);
+    const info = await probe(url);
+    S.total = info.total || 0;
+    S.mime = info.mime || '';
+    S.fileName = guessName(url, info.mime, info.disp);
+    $('fileName').textContent = S.fileName;
+
+    if (info.range && S.total > 0){
+      S.mode = 'multi';
+      log(`服务器支持 Range：共 ${fmtBytes(S.total)}，可以分片加速`, 'ok');
+      $('probeText').textContent = `已识别 · ${fmtBytes(S.total)} · 支持分片`;
+      if (S.total > 1.5 * 1024 * 1024 * 1024){
+        log('文件超过 1.5GB，浏览器内合并会占用大量内存，可能失败；建议改用本机下载工具。', 'warn');
+      }
+    } else if (S.total > 0){
+      S.mode = 'single';
+      log(`服务器不支持 Range，降级为单线程下载（只有进度，没有加速）`, 'warn');
+      $('probeText').textContent = `已识别 · ${fmtBytes(S.total)} · 不支持分片`;
+    } else {
+      S.mode = 'single';
+      log('无法获取文件大小，按流式方式下载', 'warn');
+      $('probeText').textContent = '文件大小未知，已降级为流式下载';
+    }
+
+    const threads = parseInt($('threadSel').value, 10) || 8;
+    setBadge('下载中', 'busy');
+    $('startBtn').textContent = '下载中…';
+    startTicker();
+
+    if (S.mode === 'multi'){
+      await runMultiThread(threads);
+      const blob = new Blob(S.parts.map(p => p.blob), { type: S.mime || 'application/octet-stream' });
+      if (blob.size !== S.total){
+        log(`注意：合并后大小 ${fmtBytes(blob.size)} 与总大小 ${fmtBytes(S.total)} 不一致，文件可能不完整`, 'warn');
+      }
+      log(`下载完成：${fmtBytes(blob.size)}，用时 ${((Date.now()-S.startedAt)/1000).toFixed(1)} 秒`, 'ok');
+      saveBlob(blob, S.fileName);
+    } else {
+      await runSingleThread(info);
+      const blob = new Blob([S.parts[0].blob], { type: S.mime || 'application/octet-stream' });
+      log(`下载完成：${fmtBytes(blob.size)}`, 'ok');
+      saveBlob(blob, S.fileName);
+    }
+
+    const elapsed = (Date.now() - S.startedAt) / 1000;
+    S.speed = 0;
+    S.finished = true;
+    stopTicker();
+    updateProgress();
+    if (elapsed > 0 && S.doneBytes){
+      $('speedVal').textContent = '均速 ' + fmtBytes(S.doneBytes / elapsed) + '/s';
+    }
+    setBadge('已完成', '');
+    $('probeText').textContent = '已完成，文件已保存到浏览器下载目录';
+    addHistory({ name: S.fileName, size: S.total, time: Date.now(), ok: true, url: S.url, threads });
+  }catch(err){
+    const f = friendlyError(err, S.url);
+    log(f.msg, f.kind);
+    setBadge('失败', 'bad');
+    S.speed = 0;
+    stopTicker();
+    if (f.cors) $('directBtn').classList.remove('hidden');
+    addHistory({ name: S.fileName || '未命名任务', size: S.total, time: Date.now(), ok: false, url: S.url });
+    $('probeText').textContent = '任务失败，原因见下方日志';
+  }finally{
+    S.running = false;
+    $('startBtn').disabled = false;
+    $('startBtn').textContent = '开始加速下载';
+    $('cancelBtn').classList.add('hidden');
+    for (const c of S.controllers) { try{ c.abort(); }catch(e){} }
+    S.controllers.clear();
+  }
+}
+
+function saveBlob(blob, name){
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name || 'download.bin';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+  log('已触发浏览器保存：' + a.download, 'ok');
+}
+
+function cancelDownload(){
+  if (!S.running) return;
+  S.aborted = true;
+  for (const c of S.controllers) { try{ c.abort(); }catch(e){} }
+  S.controllers.clear();
+  stopTicker();
+  log('正在取消…', 'warn');
+  setBadge('已取消', '');
+}
+
+/* ================= 历史 ================= */
+const HKEY = 'hyperdl_history_v1';
+function loadHistory(){
+  try{ return JSON.parse(localStorage.getItem(HKEY) || '[]'); }catch(e){ return []; }
+}
+function saveHistory(list){
+  try{ localStorage.setItem(HKEY, JSON.stringify(list.slice(0, 20))); }catch(e){}
+}
+function addHistory(item){
+  const list = loadHistory();
+  list.unshift(item);
+  saveHistory(list);
+  renderHistory();
+}
+function renderHistory(){
+  const list = loadHistory();
+  const box = $('history');
+  box.innerHTML = '';
+  if (!list.length){
+    box.innerHTML = '<div class="empty">还没有下载记录。下完一个文件后会自动记在这里。</div>';
+    return;
+  }
+  const t = ts => {
+    const d = new Date(ts), p = n => String(n).padStart(2,'0');
+    return `${d.getMonth()+1}/${d.getDate()} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  };
+  for (const item of list){
+    const row = document.createElement('div');
+    row.className = 'history-row';
+    const dot = document.createElement('span');
+    dot.style.cssText = `width:8px;height:8px;border-radius:50%;flex:none;background:${item.ok ? 'var(--ok)' : 'var(--err)'}`;
+    const name = document.createElement('div');
+    name.className = 'name';
+    name.textContent = item.name || '未命名';
+    name.title = item.url || '';
+    const meta = document.createElement('div');
+    meta.className = 'meta';
+    meta.textContent = `${item.size ? fmtBytes(item.size) : '—'} · ${t(item.time)}`;
+    const again = document.createElement('button');
+    again.className = 'again';
+    again.textContent = '重新下载';
+    again.onclick = () => { $('urlInput').value = item.url || ''; $('urlInput').focus(); window.scrollTo({top:0, behavior:'smooth'}); };
+    row.append(dot, name, meta, again);
+    box.appendChild(row);
+  }
+}
+
+/* ================= 事件 ================= */
+$('startBtn').onclick = startDownload;
+$('cancelBtn').onclick = cancelDownload;
+$('urlInput').addEventListener('keydown', e => { if (e.key === 'Enter') startDownload(); });
+$('clearLog').onclick = () => { $('log').innerHTML = ''; };
+$('clearHistory').onclick = () => {
+  if (!loadHistory().length) return;
+  if (confirm('清除所有下载记录？')){ saveHistory([]); renderHistory(); }
+};
+$('directBtn').onclick = () => {
+  if (!S.url) return;
+  const a = document.createElement('a');
+  a.href = S.url;
+  a.download = S.fileName || '';
+  a.target = '_blank';
+  a.rel = 'noopener';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  log('已交给浏览器直接下载（这种方式没有加速，只有系统自带进度）', 'warn');
+};
+
+renderHistory();
+resetView();
+log('HyperDL 就绪。粘贴直链，选择线程数，点「开始加速下载」。', 'ok');
+log('提示：能否加速取决于服务器是否支持 Range 且开放跨域读取。', '');
+</script>
+</body>
+</html>
